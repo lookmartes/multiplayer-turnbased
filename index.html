@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Turn-Based Multiplayer Demo</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: #1e1e2e;
+    color: #eee;
+    padding: 40px;
+  }
+  #lobby input {
+    padding: 8px;
+    font-size: 16px;
+    border-radius: 6px;
+    border: none;
+    margin-right: 8px;
+  }
+  #lobby button {
+    padding: 8px 16px;
+    font-size: 16px;
+    border-radius: 6px;
+    border: none;
+    background: #7c3aed;
+    color: white;
+    cursor: pointer;
+  }
+  #status {
+    margin: 16px 0;
+    font-size: 18px;
+    min-height: 24px;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(3, 100px);
+    grid-template-rows: repeat(3, 100px);
+    gap: 6px;
+    display: none;
+  }
+  .cell {
+    background: #2a2a3d;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 48px;
+    cursor: pointer;
+    border-radius: 8px;
+    user-select: none;
+  }
+  .cell:hover {
+    background: #34344a;
+  }
+</style>
+</head>
+<body>
+
+<h1>Turn-Based Multiplayer Demo</h1>
+
+<div id="lobby">
+  <input id="roomInput" placeholder="Room code (e.g. abc123)" />
+  <button id="joinBtn">Join Room</button>
+</div>
+
+<div id="status"></div>
+<div id="board"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+
+  const lobby = document.getElementById('lobby');
+  const statusEl = document.getElementById('status');
+  const boardEl = document.getElementById('board');
+  const joinBtn = document.getElementById('joinBtn');
+  const roomInput = document.getElementById('roomInput');
+
+  let myPlayerIndex = null;
+  let currentTurn = null;
+  let roomCode = null;
+
+  joinBtn.addEventListener('click', () => {
+    roomCode = roomInput.value.trim();
+    if (!roomCode) return;
+    socket.emit('join_room', roomCode);
+  });
+
+  socket.on('joined', (data) => {
+    myPlayerIndex = data.playerIndex;
+    currentTurn = data.turn;
+    lobby.style.display = 'none';
+    boardEl.style.display = 'grid';
+    renderBoard(data.state.board);
+    updateStatus();
+  });
+
+  socket.on('room_full', () => {
+    statusEl.textContent = 'Room is full. Try another code.';
+  });
+
+  socket.on('player_count', (count) => {
+    if (count < 2) {
+      statusEl.textContent = 'Waiting for opponent to join...';
+    }
+  });
+
+  socket.on('game_start', (data) => {
+    currentTurn = data.turn;
+    renderBoard(data.state.board);
+    updateStatus();
+  });
+
+  socket.on('move_made', (data) => {
+    currentTurn = data.turn;
+    renderBoard(data.state.board);
+    updateStatus();
+  });
+
+  socket.on('invalid_move', (data) => {
+    statusEl.textContent = `Invalid move: ${data.reason}`;
+  });
+
+  socket.on('opponent_left', () => {
+    statusEl.textContent = 'Opponent disconnected.';
+  });
+
+  function renderBoard(board) {
+    boardEl.innerHTML = '';
+    board.forEach((val, i) => {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.textContent = val || '';
+      cell.addEventListener('click', () => {
+        if (val !== null) return; // already filled
+        socket.emit('make_move', { cellIndex: i });
+      });
+      boardEl.appendChild(cell);
+    });
+  }
+
+  function updateStatus() {
+    const mySymbol = myPlayerIndex === 0 ? 'X' : 'O';
+    const isMyTurn = currentTurn === myPlayerIndex;
+    statusEl.textContent = `You are ${mySymbol}. ${isMyTurn ? 'Your turn!' : "Opponent's turn..."}`;
+  }
+</script>
+
+</body>
+</html>

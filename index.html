@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Card Game Demo</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    background: #14141f;
+    color: #eee;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  #lobby input {
+    padding: 8px;
+    font-size: 16px;
+    border-radius: 6px;
+    border: none;
+    margin-right: 8px;
+  }
+  #lobby button, .actionBtn {
+    padding: 8px 16px;
+    font-size: 15px;
+    border-radius: 6px;
+    border: none;
+    background: #7c3aed;
+    color: white;
+    cursor: pointer;
+  }
+  .actionBtn:disabled {
+    background: #444;
+    cursor: not-allowed;
+  }
+  #status {
+    margin: 12px 0;
+    font-size: 18px;
+    text-align: center;
+  }
+  #game { display: none; width: 100%; max-width: 700px; }
+  .lifebar {
+    display: flex;
+    justify-content: space-between;
+    font-size: 20px;
+    margin-bottom: 10px;
+  }
+  .zone-label { font-size: 13px; color: #999; margin: 10px 0 4px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 8px; min-height: 90px; }
+  .card {
+    width: 60px;
+    height: 84px;
+    background: #2a2a3d;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: bold;
+    cursor: pointer;
+    border: 2px solid transparent;
+  }
+  .card:hover { border-color: #7c3aed; }
+  .card.field { cursor: pointer; background: #3d2a4a; }
+  .card.disabled { cursor: not-allowed; opacity: 0.5; }
+  .oppCardBack {
+    width: 60px;
+    height: 84px;
+    background: repeating-linear-gradient(45deg, #333, #333 6px, #2a2a2a 6px, #2a2a2a 12px);
+    border-radius: 8px;
+  }
+  #controls { margin-top: 16px; display: flex; gap: 10px; justify-content: center; }
+</style>
+</head>
+<body>
+
+<h1>Card Game Demo</h1>
+
+<div id="lobby">
+  <input id="roomInput" placeholder="Room code (e.g. table1)" />
+  <button id="joinBtn">Join Room</button>
+</div>
+
+<div id="status"></div>
+
+<div id="game">
+  <div class="lifebar">
+    <div>You: <span id="myLife"></span> HP</div>
+    <div>Opponent: <span id="oppLife"></span> HP</div>
+  </div>
+
+  <div class="zone-label">Opponent's field</div>
+  <div class="cards" id="oppField"></div>
+
+  <div class="zone-label">Your field (click a card to attack)</div>
+  <div class="cards" id="myField"></div>
+
+  <div class="zone-label">Your hand (click a card to play it)</div>
+  <div class="cards" id="myHand"></div>
+
+  <div id="controls">
+    <button class="actionBtn" id="endTurnBtn">End Turn</button>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+
+  const lobby = document.getElementById('lobby');
+  const statusEl = document.getElementById('status');
+  const gameEl = document.getElementById('game');
+  const joinBtn = document.getElementById('joinBtn');
+  const roomInput = document.getElementById('roomInput');
+  const endTurnBtn = document.getElementById('endTurnBtn');
+
+  let myIndex = null;
+  let currentTurn = null;
+
+  joinBtn.addEventListener('click', () => {
+    const code = roomInput.value.trim();
+    if (!code) return;
+    socket.emit('join_room', code);
+  });
+
+  socket.on('joined', (data) => {
+    myIndex = data.playerIndex;
+    lobby.style.display = 'none';
+    statusEl.textContent = 'Waiting for opponent...';
+  });
+
+  socket.on('room_full', () => {
+    statusEl.textContent = 'Room is full. Try another code.';
+  });
+
+  socket.on('player_count', (count) => {
+    if (count < 2) statusEl.textContent = 'Waiting for opponent...';
+  });
+
+  socket.on('state_update', (data) => {
+    currentTurn = data.turn;
+    gameEl.style.display = 'block';
+    render(data.view);
+  });
+
+  socket.on('invalid_action', (data) => {
+    statusEl.textContent = `Invalid: ${data.reason}`;
+  });
+
+  socket.on('game_over', (data) => {
+    const won = data.winner === myIndex;
+    statusEl.textContent = won ? 'You win!' : 'You lose!';
+    endTurnBtn.disabled = true;
+  });
+
+  socket.on('opponent_left', () => {
+    statusEl.textContent = 'Opponent disconnected.';
+  });
+
+  endTurnBtn.addEventListener('click', () => {
+    socket.emit('end_turn');
+  });
+
+  function render(view) {
+    const isMyTurn = currentTurn === myIndex;
+    statusEl.textContent = isMyTurn ? 'Your turn!' : "Opponent's turn...";
+    endTurnBtn.disabled = !isMyTurn;
+
+    document.getElementById('myLife').textContent = view.life[myIndex];
+    document.getElementById('oppLife').textContent = view.life[myIndex === 0 ? 1 : 0];
+
+    // Hand
+    const handEl = document.getElementById('myHand');
+    handEl.innerHTML = '';
+    view.myHand.forEach((card) => {
+      const div = document.createElement('div');
+      div.className = 'card' + (isMyTurn ? '' : ' disabled');
+      div.textContent = card.power;
+      div.title = 'Play this card';
+      div.addEventListener('click', () => {
+        if (!isMyTurn) return;
+        socket.emit('play_card', card.id);
+      });
+      handEl.appendChild(div);
+    });
+
+    // My field
+    const myFieldEl = document.getElementById('myField');
+    myFieldEl.innerHTML = '';
+    view.field[myIndex].forEach((card) => {
+      const div = document.createElement('div');
+      div.className = 'card field' + (isMyTurn ? '' : ' disabled');
+      div.textContent = card.power;
+      div.title = 'Attack with this card';
+      div.addEventListener('click', () => {
+        if (!isMyTurn) return;
+        socket.emit('attack', card.id);
+      });
+      myFieldEl.appendChild(div);
+    });
+
+    // Opponent field (shown face-up, not clickable — this is a simplified demo)
+    const oppIndex = myIndex === 0 ? 1 : 0;
+    const oppFieldEl = document.getElementById('oppField');
+    oppFieldEl.innerHTML = '';
+    view.field[oppIndex].forEach((card) => {
+      const div = document.createElement('div');
+      div.className = 'card';
+      div.style.cursor = 'default';
+      div.textContent = card.power;
+      oppFieldEl.appendChild(div);
+    });
+  }
+</script>
+
+</body>
+</html>
